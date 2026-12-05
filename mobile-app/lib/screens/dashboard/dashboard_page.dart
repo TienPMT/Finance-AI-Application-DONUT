@@ -11,6 +11,7 @@ import 'package:finance_ai_app/services/session_service.dart';
 import 'package:finance_ai_app/repositories/app_repository.dart';
 import 'package:finance_ai_app/screens/budget/budget_screen.dart';
 import 'package:finance_ai_app/screens/ledger/add_transaction_page.dart';
+import 'package:finance_ai_app/screens/ledger/transaction_detail_page.dart';
 import 'package:finance_ai_app/screens/notifications/notification_screen.dart';
 import 'package:finance_ai_app/screens/dashboard/widgets/home_header_band.dart';
 import 'package:finance_ai_app/widgets/common/app_state_view.dart';
@@ -37,6 +38,9 @@ class DashboardPageState extends State<DashboardPage>
     with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
   @override
   bool get wantKeepAlive => true;
+
+  /// How many transactions the "Recent" card lists.
+  static const int _recentCount = 5;
 
   void reload() => _load();
 
@@ -68,6 +72,10 @@ class DashboardPageState extends State<DashboardPage>
   double _monthlyIncome = 0;
   double _monthlyExpense = 0;
   List<TransactionModel> _recentTransactions = [];
+
+  /// The rows the server sent in the last load that worked: a failed reload shows them again with what waits on the
+  /// device now (see [_showWaitingAfterFailedLoad]).
+  List<TransactionModel> _serverTransactions = [];
 
   @override
   void initState() {
@@ -130,16 +138,6 @@ class DashboardPageState extends State<DashboardPage>
       final pendingChange =
           summary[AppRepository.summaryPendingWalletChange] as double;
 
-      double mInc = 0, mExp = 0;
-      for (final tx in txs) {
-        if (tx.date.year != now.year || tx.date.month != now.month) continue;
-        if (tx.countsAsIncome) {
-          mInc += tx.amount;
-        } else if (tx.countsAsSpending) {
-          mExp += tx.amount;
-        }
-      }
-
       // The budgets whose week or month contains today, the most used first.
       final budgetProgress = budgets == null
           ? <BudgetProgress>[]
@@ -156,9 +154,8 @@ class DashboardPageState extends State<DashboardPage>
 
         _currentBalance = balance;
         _pendingBalanceChange = pendingChange;
-        _monthlyIncome = mInc;
-        _monthlyExpense = mExp;
-        _recentTransactions = txs.take(5).toList();
+        _serverTransactions = txs.where((t) => !t.isUnsynced).toList();
+        _showTransactions(txs, now);
 
         _isLoading = false;
         _hasData = true;
@@ -178,7 +175,46 @@ class DashboardPageState extends State<DashboardPage>
         _isLoading = false;
         _loadFailed = !_hasData;
       });
+      if (_hasData) await _showWaitingAfterFailedLoad(userId, request, now);
     }
+  }
+
+  /// The recent list and the month totals of [txs] (the rows waiting on the device first, as the repository orders them).
+  void _showTransactions(List<TransactionModel> txs, DateTime now) {
+    double income = 0, expense = 0;
+    for (final tx in txs) {
+      if (tx.date.year != now.year || tx.date.month != now.month) continue;
+      if (tx.countsAsIncome) {
+        income += tx.amount;
+      } else if (tx.countsAsSpending) {
+        expense += tx.amount;
+      }
+    }
+    _monthlyIncome = income;
+    _monthlyExpense = expense;
+    _recentTransactions = txs.take(_recentCount).toList();
+  }
+
+  /// A reload failed, most often because the network is gone, and a transaction saved meanwhile waits on the device,
+  /// flagged: it is shown with the server rows of the last load, as the Ledger does, so its "Gửi lỗi" badge is on the
+  /// home screen too and does not depend on a later reload once the network is back.
+  Future<void> _showWaitingAfterFailedLoad(
+    int userId,
+    int request,
+    DateTime now,
+  ) async {
+    final List<TransactionModel> waiting;
+    try {
+      waiting = await AppRepository.instance.getUnsyncedTransactions(userId);
+    } catch (e) {
+      debugPrint('Lỗi đọc giao dịch chờ gửi trên máy: $e');
+      return;
+    }
+    if (!mounted || request != _loadRequest) return;
+    setState(() {
+      _pendingBalanceChange = AppRepository.pendingWalletChangeOf(waiting);
+      _showTransactions([...waiting, ..._serverTransactions], now);
+    });
   }
 
   /// Notifications are kept by the server, so there is nothing to count when signed out. On failure the bell keeps its
@@ -274,6 +310,7 @@ class DashboardPageState extends State<DashboardPage>
                     child: HomeRecentCard(
                       transactions: _recentTransactions,
                       onOpenTransaction: widget.onOpenTransaction,
+                      onOpenLocalTransaction: _openLocalTransaction,
                       onSeeAll: MainTabs.opener(MainTab.ledger),
                       onAddTransaction: _openAddTransaction,
                     ),
@@ -294,6 +331,15 @@ class DashboardPageState extends State<DashboardPage>
     ).then((_) {
       if (mounted) _load();
     });
+  }
+
+  /// A row not yet sent has no server id: show it on its own page (resend lives there) and reload on a change.
+  Future<void> _openLocalTransaction(TransactionModel tx) async {
+    final changed = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => TransactionDetailPage(transaction: tx)),
+    );
+    if (changed == true && mounted) _load();
   }
 
   // The list refreshes through dataChangedNotifier once the transaction is saved, as from the Ledger.
