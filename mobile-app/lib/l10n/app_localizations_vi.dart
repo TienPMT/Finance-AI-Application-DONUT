@@ -336,6 +336,13 @@ class AppLocalizationsVi extends AppLocalizations {
       'Máy chủ từ chối giao dịch này. Vui lòng kiểm tra lại thông tin.';
 
   @override
+  String get transactionAmountRequired => 'Số tiền phải lớn hơn 0.';
+
+  @override
+  String get transactionDateTooFarAhead =>
+      'Ngày giao dịch không được ở tương lai.';
+
+  @override
   String get defaultUserName => 'Người dùng';
 
   @override
@@ -526,6 +533,15 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get loginWrongCredentials => 'Sai email hoặc mật khẩu!';
+
+  @override
+  String loginTooManyAttempts(int minutes) {
+    return 'Đăng nhập sai quá nhiều lần. Vui lòng thử lại sau $minutes phút.';
+  }
+
+  @override
+  String get accountLocked =>
+      'Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.';
 
   @override
   String get loginSocialFailed =>

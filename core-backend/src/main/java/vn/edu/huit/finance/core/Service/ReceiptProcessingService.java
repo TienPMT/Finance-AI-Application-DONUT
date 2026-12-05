@@ -6,11 +6,14 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import vn.edu.huit.finance.core.Dto.AdminReceiptDetailDto;
 import vn.edu.huit.finance.core.Dto.ExtractedReceiptDto;
+import vn.edu.huit.finance.core.Dto.StoreRatingDto;
 import vn.edu.huit.finance.core.Dto.ReceiptAttemptResponseDto;
 import vn.edu.huit.finance.core.Dto.ReceiptResponseDto;
 import vn.edu.huit.finance.core.Dto.ReceiptRetryRequestDto;
@@ -32,7 +35,6 @@ import vn.edu.huit.finance.core.Exception.InvalidImageUrlException;
 import vn.edu.huit.finance.core.Exception.InvalidRequestException;
 import vn.edu.huit.finance.core.Exception.ReceiptConflictException;
 import vn.edu.huit.finance.core.Exception.ReceiptNotFoundException;
-import vn.edu.huit.finance.core.Exception.TransactionAccessDeniedException;
 import vn.edu.huit.finance.core.Repository.ReceiptProcessingAttemptRepository;
 import vn.edu.huit.finance.core.Repository.ReceiptRepository;
 import vn.edu.huit.finance.core.Security.CurrentUserProvider;
@@ -51,7 +53,10 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -95,8 +100,10 @@ import java.util.Set;
 @RequiredArgsConstructor(onConstructor_ = @Autowired)
 public class ReceiptProcessingService {
 
+    /** How many stores the admin receipts page lists in its rating card. */
+    static final int TOP_RATED_STORES_LIMIT = 5;
+
     private static final String MSG_RECEIPT_NOT_FOUND = "Không tìm thấy hóa đơn";
-    private static final String MSG_RECEIPT_FORBIDDEN = "Bạn không có quyền thao tác trên hóa đơn này";
     private static final String MSG_FEEDBACK_NOT_FAILED = "Chỉ có thể gửi yêu cầu xem xét cho các hóa đơn bị lỗi (FAILED)";
     private static final String MSG_AMOUNT_INVALID = "Số tiền điều chỉnh phải lớn hơn 0";
     private static final String MSG_DATE_INVALID = "Ngày trên hóa đơn không hợp lệ";
@@ -203,8 +210,11 @@ public class ReceiptProcessingService {
         eventPublisher.publishEvent(new OcrProcessedEvent(receipt.getTransaction().getId(), firstAnswer));
         // The amount of the checkout is what the user confirmed: where it differs from what the AI read, the AI was wrong.
         // A receipt saved just now has no correction stored yet, so there is nothing to clear.
-        publishCorrections(receipt, receipt.getTransaction().getUser().getId(), ocrService.extract(firstAnswer),
-                null, receipt.getTransaction().getAmount(), null, false);
+        // The location saved with it is the address the user confirmed, compared the same way.
+        Transaction carrier = receipt.getTransaction();
+        OcrCorrectionDiff diff = correctionDetector.diff(ocrService.extract(firstAnswer), null, carrier.getAmount(), null,
+                carrier.confirmedAddress());
+        publishCorrections(receipt, carrier.getUser().getId(), diff, false);
     }
 
     /**
@@ -213,7 +223,10 @@ public class ReceiptProcessingService {
      */
     private void publishCorrections(Receipt receipt, Long userId, ExtractedReceiptDto aiReading, String seller,
                                     BigDecimal total, LocalDate date, boolean clearStale) {
-        OcrCorrectionDiff diff = correctionDetector.diff(aiReading, seller, total, date);
+        publishCorrections(receipt, userId, correctionDetector.diff(aiReading, seller, total, date), clearStale);
+    }
+
+    private void publishCorrections(Receipt receipt, Long userId, OcrCorrectionDiff diff, boolean clearStale) {
         List<OcrField> cleared = clearStale ? diff.clearedFields() : List.of();
         if (diff.corrections().isEmpty() && cleared.isEmpty()) {
             return;
@@ -454,6 +467,34 @@ public class ReceiptProcessingService {
     }
 
     /**
+     * For the admin page: the detail of each of these receipts (what the latest reading found next to what the owner
+     * saved), by receipt id. One query reads the latest attempts of the whole page; a receipt without an attempt falls
+     * back to its legacy AI answer. The transactions must have been loaded with the receipts (listNewestFirst does).
+     */
+    @Transactional(readOnly = true)
+    public Map<Long, AdminReceiptDetailDto> detailsOf(List<Receipt> receipts) {
+        if (receipts.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, String> latestAnswers = new HashMap<>();
+        for (ReceiptProcessingAttempt attempt : attemptRepo.findLatestOfReceipts(receipts.stream().map(Receipt::getId).toList())) {
+            latestAnswers.put(attempt.getReceipt().getId(), attempt.getAiRawData());
+        }
+        Map<Long, AdminReceiptDetailDto> details = new LinkedHashMap<>();
+        for (Receipt receipt : receipts) {
+            String answer = latestAnswers.getOrDefault(receipt.getId(), receipt.getAiRawData());
+            details.put(receipt.getId(), AdminReceiptDetailDto.of(receipt, ocrService.extract(answer)));
+        }
+        return details;
+    }
+
+    /** For the admin page: the stores rated most often, with their average rating, in one aggregate query. */
+    @Transactional(readOnly = true)
+    public List<StoreRatingDto> topRatedStores() {
+        return receiptRepo.findRatedStores(PageRequest.of(0, TOP_RATED_STORES_LIMIT));
+    }
+
+    /**
      * For administrators only (the caller of this method has to check that): rejects a receipt (FAILED, with the reason),
      * after which its owner may retry it or send the right amount through {@link #submitFeedback}. Neither the transaction
      * nor the wallet changes, and neither does any attempt. Rejecting a receipt that is FAILED already changes nothing;
@@ -618,7 +659,10 @@ public class ReceiptProcessingService {
         }
     }
 
-    /** A receipt that does not exist is a 404, one that exists but is somebody else's (or nobody's) a 403. */
+    /**
+     * A receipt that does not exist and one that is somebody else's (or nobody's) are the same 404, like a budget: the
+     * answer never reveals that the id exists.
+     */
     private Receipt findOwnedReceipt(Long receiptId, Long userId) {
         Receipt receipt = receiptRepo.findDetailedById(receiptId).orElseThrow(() -> {
             log.warn("Receipt not found, userId={}, receiptId={}", userId, receiptId);
@@ -631,8 +675,8 @@ public class ReceiptProcessingService {
     /** The receipt's owner column decides (A7), whether or not a transaction carries it; a receipt without one is nobody's. */
     private static void requireOwner(Receipt receipt, Long userId) {
         if (!Objects.equals(receipt.ownerId(), userId) || userId == null) {
-            log.warn("Receipt access denied, userId={}, receiptId={}", userId, receipt.getId());
-            throw new TransactionAccessDeniedException(MSG_RECEIPT_FORBIDDEN);
+            log.warn("Receipt not owned by the caller, answered as not found, userId={}, receiptId={}", userId, receipt.getId());
+            throw new ReceiptNotFoundException(MSG_RECEIPT_NOT_FOUND);
         }
     }
 }
