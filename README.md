@@ -1,186 +1,166 @@
-# Smart Expense Tracker & Insight
+# LedgerMind - Personal Finance Management System
 
-Hệ thống quản lý chi tiêu kết hợp phân tích hành vi mua sắm và OCR hóa đơn bằng mô hình Deep Learning - DONUT.
+## 1. Project Overview
+**LedgerMind** is a personal finance management system built to automate 
+expense tracking. It combines a Java Spring Boot backend, a Flutter 
+mobile app, and a Python-based OCR service to extract and categorize 
+expense data from receipts automatically.
 
----
+## 2. Tech Stack & Infrastructure
+This project uses a **Monorepo** structure, with the backend, mobile 
+app, and AI service developed and deployed as separate components.
 
-## Tổng Quan Dự Án
+### Core Backend
+- **Framework:** Spring Boot 3.x (Spring Web, Spring Security, Spring Data JPA)
+- **Language:** Java 21 (JDK 21)
+- **Authentication:** OAuth2 login via Google (Facebook OAuth in progress), JWT-based session handling
+- **Database:** PostgreSQL 15, self-hosted in Docker on the same VPS as the backend and the AI service (see [Database](#6-database-postgresql-on-the-vps)), accessed via Hibernate ORM
+- **Optimization:** JVM memory tuning (`-XX:MaxRAMPercentage=75.0`), dedicated `prod` Spring profile
 
-Dự án **Finance_AI_App** là một monorepo bao gồm 4 thành phần chính được thiết kế để hoạt động cùng nhau:
+### AI Service
+- **Purpose:** Automated Vietnamese receipt OCR and data extraction
+- **Model:** Fine-tuned Donut (Document Understanding Transformer) model, 
+  trained on 1,500 labeled receipts (1,300 from OCR2021 + 200 self-collected)
+- **Pipeline:** Python/FastAPI service exposing the model via API; 
+  extracted text is cleaned and normalized with regex-based post-processing 
+  before being sent to the backend
 
-1. **`LTDD_Finance` (Frontend):** Ứng dụng di động được viết bằng **Flutter (Dart)**.
-2. **`core-backend` (Backend chính):** API Server được phát triển bằng **Spring Boot (Java 21)** kết hợp hệ quản trị cơ sở dữ liệu **PostgreSQL**.
-3. **`ai-service` (AI Service):** Dịch vụ Deep Learning và khai thác dữ liệu được viết bằng **FastAPI (Python)**, hỗ trợ OCR hóa đơn (Donut model) và gợi ý tài chính (WCM-SPADE).
-4. **`DuDoanHanhViMuaHang` (Analytics Demo):** Demo phân tích hành vi mua sắm sản phẩm và đề xuất sản phẩm bó (WCM-SPADE).
+### Mobile App (Frontend)
+- **Framework:** Flutter (Dart)
+- **Features:** Secure token storage, real-time API communication over HTTPS
+- **Distribution:** APK released via GitHub Releases
 
----
+### DevOps & Deployment
+- **Containerization:** Docker & Docker Compose, multi-stage builds using `eclipse-temurin:21-jre-jammy` and `alpine` base images
+- **Process Management:** `tini` as PID 1 for proper signal handling in containers
+- **Security & Ops:** Non-root user execution (`spring:spring`), Spring Boot Actuator healthcheck endpoint, timezone synchronization (`Asia/Ho_Chi_Minh`)
+- **Infrastructure:** Deployed on a Linux VPS (AWS EC2 in [the deploy guide](docs/deploy/DEPLOY_GUIDE.md)) behind a Caddy reverse proxy (`deploy/caddy/Caddyfile`) that obtains and renews the HTTPS certificate for the domain set in `SITE_ADDRESS`, adds security headers and limits request bodies (16 MB for `/ai/*`, 50 MB otherwise)
+- **CI/CD:** GitHub Actions (`.github/workflows/ci.yml`) runs the backend, mobile and AI tests on every push and pull request to `main`, deploys `main` to the VPS over SSH, and builds the signed APK for `v*` tags
 
-## Quản Lý Bảo Mật & Khóa 
+## 3. Key Features
+- **OAuth2 + JWT Authentication:** Google login integrated at the backend, with JWT used for session/API security
+- **Automated Receipt Processing:** Fine-tuned OCR model extracts and structures expense data from receipt images, reducing manual entry
+- **Containerized Deployment:** Backend, AI service, PostgreSQL, Redis and MongoDB run as separate Dockerized services; only the Caddy proxy is reachable from the Internet (ports 80/443)
+- **Resource-Aware Backend:** JVM memory limits and healthcheck endpoints configured to run reliably on a constrained VPS
 
-> [!IMPORTANT]
-> **Quy tắc vàng:** Không bao giờ đẩy các tệp chứa thông tin nhạy cảm (Keys, Passwords, API Tokens, Environment Variables) lên GitHub.
+## 4. System Architecture
+**Data Flow:**
+1. **Client Layer:** Flutter app sends authentication and financial data requests.
+2. **Proxy Layer:** Caddy receives HTTPS traffic: `/ai/*` goes to the AI service (`/ai/donut/*` and `/ai/spade/*` only with a valid access token, checked by the backend), everything else to the backend. The backend (8080) and the AI service (8000) have no host port.
+3. **Core Layer:** Java Spring Boot backend handles business logic, validates OAuth2/JWT, and manages the PostgreSQL database.
+4. **AI Layer:** Receipt images are forwarded to the Python OCR service; results are post-processed and returned to the backend for storage.
 
-### 1. Cách `.gitignore` Bảo Vệ Khóa Của Bạn
-Tệp [.gitignore](file:///d:/data/HUIT/Nam3/HK2/AAA_Finance/Finance_AI_App/Final_Finance/.gitignore) đã được cấu hình chặt chẽ để tự động loại bỏ các tệp nhạy cảm sau khỏi Git:
-- **Biến môi trường:** Các tệp `.env`, `*.env`, `.env.*` chứa thông tin cấu hình môi trường.
-- **Chứng chỉ/Khóa:** Các tệp khóa bảo mật như `*.pem`, `*.key`, `*.keystore`, `*.jks`.
-- **Cấu hình Spring Boot:** Bỏ qua toàn bộ các tệp cấu hình thực tế `**/application*.properties`, `application.yml`, v.v.
-- **Google Services:** Các tệp cấu hình Firebase/Google SDK như `google-services.json` và `GoogleService-Info.plist`.
-- **Thư mục chứa Key:** Bỏ qua mọi thư mục có tên `**/keys/`.
+## 5. Getting Started
 
-### 2. Cách Thiết Lập Khóa Khi Clone Dự Án Về
-Để dự án có thể chạy được sau khi clone từ GitHub, bạn cần tạo lại các tệp cấu hình cục bộ:
+### Prerequisites
+- [Docker](https://www.docker.com/get-started) & Docker Compose
+- Java JDK 21 and Maven (for local backend development)
+- Flutter SDK (for local mobile development)
+- Python 3.10 (for local AI service development, same version as the Docker image and CI)
 
-#### Cấu hình cho Core Backend (Spring Boot)
-1. Truy cập thư mục [core-backend/src/main/resources](file:///d:/data/HUIT/Nam3/HK2/AAA_Finance/Finance_AI_App/Final_Finance/core-backend/src/main/resources).
-2. Copy tệp [application.properties.template](file:///d:/data/HUIT/Nam3/HK2/AAA_Finance/Finance_AI_App/Final_Finance/core-backend/src/main/resources/application.properties.template) và đổi tên thành `application.properties`.
-3. Mở tệp `application.properties` mới tạo và điền các khóa cá nhân của bạn:
-   - Thông tin kết nối PostgreSQL (`spring.datasource.username`, `spring.datasource.password`).
-   - Khóa Cloudinary (`cloudinary.cloud-name`, `cloudinary.api-key`, `cloudinary.api-secret`).
-   - Khóa cổng thanh toán thử nghiệm (VNPay, ZaloPay).
-   - Mã Client ID Google OAuth (`app.google.web-client-id`).
-   - Tài khoản gửi Mail (`spring.mail.username`, `spring.mail.password` - mật khẩu ứng dụng Gmail).
-
----
-
-## Yêu Cầu Hệ Thống
-
-Để chạy toàn bộ hệ thống, máy tính của bạn cần cài đặt sẵn:
-- **Flutter SDK** (phiên bản `>= 3.19` hoặc mới hơn)
-- **Java Development Kit (JDK 21)**
-- **Python** (khuyên dùng phiên bản `3.10` - `3.12`, không dùng `3.14` do thư viện PyTorch chưa hỗ trợ chính thức)
-- **PostgreSQL** (phiên bản `15` hoặc `16`)
-- **Maven** (được tích hợp sẵn qua `./mvnw`)
-- Công cụ **uv** (tùy chọn - giúp cài đặt thư viện Python nhanh hơn)
-
----
-
-## Hướng Dẫn Chạy Ứng Dụng
-
-Bạn có thể khởi động toàn bộ ứng dụng bằng một script tự động hoặc khởi chạy thủ công từng dịch vụ.
-
-### Cách 1: Chạy Tự Động Bằng Script (Khuyên Dùng)
-
-#### Trên Windows:
-Double click vào tệp [run_system.bat](file:///d:/data/HUIT/Nam3/HK2/AAA_Finance/Finance_AI_App/Final_Finance/run_system.bat) hoặc chạy lệnh sau trong Terminal (CMD/PowerShell):
+### Quick Start
+1. **Clone the repository:**
 ```bash
-.\run_system.bat
+   git clone https://github.com/TriPhan15/donutpay-monorepo.git
+   cd donutpay-monorepo
+```
+2. **Configure environment variables:**
+   Create a `.env` file in the root directory with your Google OAuth 
+   client ID, database credentials, and other required config.
+   The AI service also needs the Donut weights in `ai-service/Version5/donut_result/` (not in git, see the deploy guide).
+3. **Deploy the stack:**
+```bash
+   docker compose up -d --build --wait
+```
+4. **Verify deployment** (on a dev machine `SITE_ADDRESS` is empty, so the proxy serves plain HTTP on port 80):
+```bash
+   curl -f http://localhost/actuator/health
+   curl -f http://localhost/ai/health
 ```
 
-#### Trên Linux / macOS:
-Cấp quyền thực thi và chạy tệp [run_system.sh](file:///d:/data/HUIT/Nam3/HK2/AAA_Finance/Finance_AI_App/Final_Finance/run_system.sh):
+### Running the tests
+`make check` runs the three suites in turn, the same commands as CI:
 ```bash
-chmod +x run_system.sh
-./run_system.sh
+   cd ai-service && python3.10 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt   # once
+   make check
+```
+- **AI service:** `pytest test_*.py` in `ai-service/` (`requirements.txt` holds the pinned runtime packages, `requirements-dev.txt` adds the test tools).
+- **Backend:** `mvn -B clean test -Dtest=!CoreBackendApplicationTests` in `core-backend/` (Testcontainers tests need Docker and are skipped without it).
+- **Mobile:** `flutter test` in `mobile-app/` (CI also runs `flutter analyze`).
+
+API collections and load tests are described in [docs/testing/README.md](docs/testing/README.md).
+
+## 6. Database (PostgreSQL on the VPS)
+PostgreSQL runs as the `db` service of `docker-compose.yml` (`postgres:15-alpine`) on the same VPS as the backend and
+the AI service. No cloud-hosted database is used.
+
+- **Network:** the backend reaches it over the internal Docker network `finance-network` as
+  `jdbc:postgresql://db:5432/finance_db` (set in `docker-compose.yml`; never `localhost` from inside a container).
+  The host port is bound to `127.0.0.1:5432` only, so the database is not reachable from the Internet; use SSH on
+  the VPS for admin work.
+- **Persistence:** the data lives in the named volume `postgres_data` and survives rebuilds and restarts.
+  Never run `docker compose down -v`: it deletes the volume and every row with it.
+- **Credentials:** `DB_USERNAME` and `DB_PASSWORD` come from the `.env` file on the VPS (git-ignored) or from your
+  secret store. Never commit real credentials.
+- **Schema changes:** there is no Flyway/Liquibase. Hibernate runs with `ddl-auto: update`, and manual SQL
+  migrations are applied by hand (take a backup first):
+```bash
+   docker compose exec -T db psql -U "$DB_USERNAME" -d finance_db -v ON_ERROR_STOP=1 < migration.sql
 ```
 
----
+### Health checks
+```bash
+   docker compose ps                                             # db, redis and core-api should be "healthy"
+   docker compose exec db pg_isready -U "$DB_USERNAME" -d finance_db
+   curl -f http://localhost/actuator/health                     # through the proxy; use https://<domain> on the VPS
+```
 
-### Cách 2: Khởi Chạy Thủ Công Từng Dịch Vụ
+### Backup and restore (manual)
+Take a backup before every deployment that changes the schema, and copy it off the VPS.
+```bash
+   # Backup (custom format, compressed)
+   docker compose exec -T db pg_dump -U "$DB_USERNAME" -d finance_db -Fc > "finance_db_$(date +%F_%H%M).dump"
 
-#### Bước 1: Khởi động AI Service (FastAPI)
-1. Di chuyển vào thư mục dịch vụ AI:
-   ```bash
-   cd ai-service
-   ```
-2. Tạo môi trường ảo Python 3.12 và cài đặt thư viện:
-   - *Sử dụng công cụ `uv` (nhanh nhất):*
-     ```bash
-     uv venv --python 3.12
-     uv pip install -r requirements.txt
-     ```
-   - *Sử dụng `venv` truyền thống:*
-     ```bash
-     python -m venv .venv
-     # Windows:
-     .venv\Scripts\activate
-     # Linux/macOS:
-     source .venv/bin/activate
-     pip install -r requirements.txt
-     ```
-3. Khởi chạy FastAPI Server:
-   ```bash
-   uvicorn ai_service:app --host 0.0.0.0 --port 8000 --reload
-   ```
-   *Swagger UI tài liệu API sẽ hoạt động tại:* `http://localhost:8000/docs`
+   # Restore into the running database: this OVERWRITES the objects in the dump, so stop core-api first
+   docker compose stop core-api
+   docker compose exec -T db pg_restore -U "$DB_USERNAME" -d finance_db --clean --if-exists < finance_db_YYYY-MM-DD_HHMM.dump
+   docker compose restart redis   # empties the statistics cache, which must not outlive the data it was computed from
+   docker compose start core-api
+```
 
-#### Bước 2: Khởi động Core Backend (Spring Boot)
-1. Đảm bảo bạn đã tạo cơ sở dữ liệu có tên `finance_db` trong PostgreSQL và cập nhật thông tin trong tệp `application.properties`.
-2. Di chuyển vào thư mục backend:
-   ```bash
-   cd core-backend
-   ```
-3. Khởi chạy dự án Spring Boot:
-   - *Trên Windows:*
-     ```bash
-     mvnw.cmd spring-boot:run
-     ```
-   - *Trên Linux/macOS:*
-     ```bash
-     ./mvnw spring-boot:run
-     ```
-   *Backend API sẽ chạy trên cổng:* `8081`
+## 7. Statistics cache (Redis)
+The statistics endpoints (the app's home page `GET /api/transactions/app-dashboard`, `GET /api/transactions/popular-vendors`,
+their `/api/admin/transactions/...` variants and the admin dashboard page) are cached in Redis, the `redis` service of
+`docker-compose.yml` (`redis:8.10-alpine`), which every core-api instance shares. PostgreSQL stays the source of truth:
+when Redis is down or slow, requests read PostgreSQL directly and nothing fails.
 
-#### Bước 3: Khởi động Mobile App (Flutter)
-1. Di chuyển vào thư mục ứng dụng di động:
-   ```bash
-   cd LTDD_Finance
-   ```
-2. Tải các thư viện phụ thuộc:
-   ```bash
-   flutter pub get
-   ```
-3. Chạy ứng dụng trên thiết bị mục tiêu:
-   - *Chạy trên trình duyệt Web Chrome:*
-     ```bash
-     flutter run -d chrome
-     ```
-   - *Chạy trên máy ảo Android:*
-     ```bash
-     flutter run -d emulator --dart-define=API_BASE=http://10.0.2.2:8081 --dart-define=ML_BASE=http://10.0.2.2:8000
-     ```
-   - *Chạy trên thiết bị thật (Qua mạng LAN - thay thế IP tương ứng với máy tính của bạn):*
-     ```bash
-     flutter run -d <DEVICE_ID> --dart-define=API_BASE=http://192.168.100.4:8081 --dart-define=ML_BASE=http://192.168.100.4:8000
-     ```
+- **Network & security:** no port is published, not even on `127.0.0.1`; only the containers of `finance-network` reach
+  Redis, with the password `REDIS_PASSWORD`. `KEYS`, `FLUSHALL` and `FLUSHDB` are disabled, nothing is persisted (a
+  restart starts empty) and memory is capped (`maxmemory` with `allkeys-lru`, plus a container limit). Tokens,
+  passwords and OTPs are never cached.
+- **Keys:** `<CACHE_KEY_PREFIX>:v1:<cache>:<key>`, e.g. `ledgermind:prod:v1:user-dashboard:42` or
+  `ledgermind:prod:v1:admin-statistics:monthly-transactions:2026-09:6`. The `v1` is raised in the code whenever a cached DTO changes shape.
+- **Invalidation:** every write that changes a cached figure (transactions, receipts, accounts, a restore from the admin
+  page) evicts the affected entries once its database transaction has committed; the TTLs bound anything else.
 
-#### Bước 4: Khởi động Retail Analytics Demo (DuDoanHanhViMuaHang) - Tùy chọn
-1. Di chuyển vào thư mục:
-   ```bash
-   cd DuDoanHanhViMuaHang
-   ```
-2. Cài đặt môi trường ảo và dependencies tương tự:
-   ```bash
-   python -m venv .venv
-   source .venv/bin/activate
-   pip install -r pyproject.toml
-   ```
-3. Chạy ứng dụng:
-   ```bash
-   uvicorn app.main:app --port 8002 --reload
-   ```
+| Variable | Default | Meaning |
+|---|---|---|
+| `REDIS_PASSWORD` | *(required)* | Password of the `redis` service; `docker compose` refuses to start without it. Generate one with `openssl rand -hex 32`. |
+| `REDIS_MAXMEMORY` / `REDIS_MEMORY_LIMIT` | `128mb` / `192M` | Cap of the Redis dataset / memory limit of its container (keep the limit about 1.5 x the cap). |
+| `REDIS_CONNECT_TIMEOUT` / `REDIS_COMMAND_TIMEOUT` | `1s` / `500ms` | The most Redis can delay a request before the database is read instead. |
+| `CACHE_KEY_PREFIX` | `ledgermind:<active Spring profile>` | Application and environment part of every key; staging and production must differ if they ever share a Redis. |
+| `CACHE_TTL_USER_DASHBOARD` | `45s` | Home page of one user. |
+| `CACHE_TTL_USER_POPULAR_VENDORS` | `60s` | Popular vendors of one user. |
+| `CACHE_TTL_ADMIN_DASHBOARD_SUMMARY` | `45s` | Total volume, user count, low-balance list, receipt statuses. |
+| `LEADERBOARD_TTL` | `62d` | Monthly spending leaderboard (one Redis sorted set per month, rebuilt from PostgreSQL when missing). |
+| `CACHE_TTL_ADMIN_STATISTICS` | `60s` | Six-month transaction chart. |
+| `CACHE_TTL_JITTER_PERCENT` | `10` | An entry lives between (100 - jitter) % and 100 % of its TTL, so entries do not all expire together. |
 
----
-
-## Sơ Đồ Cổng Dịch Vụ & Địa Chỉ Truy Cập
-
-| Thành phần | Cổng mặc định | URL tài liệu / Giao diện | Mô tả |
-| :--- | :--- | :--- | :--- |
-| **FastAPI (AI Service)** | `8000` | `http://localhost:8000/docs` | OCR hóa đơn (`/donut/scan`), Phân tích SPADE (`/spade/analyze`) |
-| **Spring Boot Backend** | `8081` | `http://localhost:8081` | Quản lý người dùng, giao dịch, ví, kết nối CSDL và xử lý logic nghiệp vụ |
-| **Flutter Web/App** | Tự động | Giao diện di động / Trình duyệt | Giao diện chính của DonutPay |
-| **Retail Analytics Web**| `8002` | `http://localhost:8002` | Dashboard demo phân tích và đề xuất hành vi mua hàng |
-
----
-
-## Khắc Phục Lỗi Thường Gặp
-
-1. **Lỗi không tìm thấy lệnh `uvicorn` khi chạy AI Service:**
-   - *Nguyên nhân:* Do `uvicorn` được cài đặt trong môi trường ảo (.venv) chứ không phải cài đặt toàn cục.
-   - *Khắc phục:* Bạn phải kích hoạt môi trường ảo (`source .venv/bin/activate`) trước khi chạy lệnh uvicorn, hoặc chạy bằng `uv run uvicorn...`.
-
-2. **Lỗi kết nối cơ sở dữ liệu Spring Boot:**
-   - *Khắc phục:* Hãy kiểm tra PostgreSQL đã chạy chưa, kiểm tra cổng mặc định có phải là `5432` không, và đảm bảo Database tên `finance_db` đã được tạo trước khi khởi chạy Backend.
-
-3. **Lỗi PyTorch không tương thích:**
-   - *Khắc phục:* Không sử dụng Python 3.14 vì chưa được hỗ trợ PyTorch ổn định. Hãy cài đặt môi trường ảo chạy Python 3.12 hoặc 3.11.
+`REDIS_HOST` (`redis`) and `REDIS_PORT` (`6379`) are set by `docker-compose.yml`; outside Docker they default to
+`localhost:6379`.
+```bash
+   docker compose exec redis sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli INFO stats'   # keyspace_hits, keyspace_misses, evicted_keys
+   docker compose exec redis sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli INFO memory'  # used_memory_human, maxmemory_human
+   docker compose exec redis sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --latency'    # round-trip latency, Ctrl+C to stop
+   docker compose restart redis                                                             # empties every cache
+```
