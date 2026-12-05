@@ -23,6 +23,7 @@ import vn.edu.huit.finance.core.Service.Backup.MongoStandbyFailoverService;
 import vn.edu.huit.finance.core.Service.Backup.MongoStandbyReadService;
 
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Budgets of the authenticated caller. No method takes a user id: the owner is always resolved from the SecurityContext,
@@ -36,7 +37,8 @@ import java.util.List;
 public class BudgetService {
 
     private static final String MSG_BUDGET_NOT_FOUND = "Không tìm thấy ngân sách";
-    private static final String MSG_DUPLICATE_BUDGET = "Ngân sách cho danh mục và kỳ hạn này đã tồn tại";
+    private static final String MSG_DUPLICATE_BUDGET =
+            "Đã có ngân sách cùng danh mục và loại kỳ hạn trùng khoảng thời gian này";
     private static final String AUDIT_BUDGET = "%s ngân sách kỳ %s từ %s, %s";
     private static final String AUDIT_CREATED = "Tạo";
     private static final String AUDIT_UPDATED = "Sửa";
@@ -93,9 +95,9 @@ public class BudgetService {
     public BudgetResponseDto createBudget(BudgetRequestDto request) {
         User user = currentUserProvider.getCurrentUser();
         Category category = resolveCategory(request, user);
-        if (budgetRepository.existsDuplicate(
+        if (budgetRepository.existsOverlapping(
                 user.getId(), Budget.categoryKeyOf(idOf(category)),
-                request.getPeriodType(), request.getStartDate())) {
+                request.getPeriodType(), request.getStartDate(), request.getEndDate())) {
             throw duplicateBudget(user.getId(), category, request);
         }
 
@@ -115,9 +117,11 @@ public class BudgetService {
         Long userId = caller.getId();
         Budget budget = findOwnedBudget(budgetId, userId);
         Category category = resolveCategory(request, caller);
-        if (budgetRepository.existsDuplicateExcluding(
+        // Only a change of scope can create an overlap: a budget saved before the overlap rule (the old check only
+        // refused the same start date) must still accept an amount-only edit.
+        if (changesScope(budget, request, category) && budgetRepository.existsOverlappingExcluding(
                 userId, Budget.categoryKeyOf(idOf(category)),
-                request.getPeriodType(), request.getStartDate(), budgetId)) {
+                request.getPeriodType(), request.getStartDate(), request.getEndDate(), budgetId)) {
             throw duplicateBudget(userId, category, request);
         }
 
@@ -173,6 +177,14 @@ public class BudgetService {
         return category == null ? null : category.getId();
     }
 
+    /** Whether the request moves the budget to another category, period type or date range. */
+    private static boolean changesScope(Budget budget, BudgetRequestDto request, Category category) {
+        return budget.getCategoryKey() != Budget.categoryKeyOf(idOf(category))
+                || budget.getPeriodType() != request.getPeriodType()
+                || !Objects.equals(budget.getStartDate(), request.getStartDate())
+                || !Objects.equals(budget.getEndDate(), request.getEndDate());
+    }
+
     private void applyRequest(Budget budget, BudgetRequestDto request, Category category) {
         budget.setCategory(category);
         budget.setAmount(request.getAmount());
@@ -182,8 +194,8 @@ public class BudgetService {
     }
 
     private DuplicateBudgetException duplicateBudget(Long userId, Category category, BudgetRequestDto request) {
-        log.warn("Budget rejected: duplicate, userId={}, categoryId={}, periodType={}, startDate={}",
-                userId, idOf(category), request.getPeriodType(), request.getStartDate());
+        log.warn("Budget rejected: overlaps another, userId={}, categoryId={}, periodType={}, startDate={}, endDate={}",
+                userId, idOf(category), request.getPeriodType(), request.getStartDate(), request.getEndDate());
         return new DuplicateBudgetException(MSG_DUPLICATE_BUDGET);
     }
 
