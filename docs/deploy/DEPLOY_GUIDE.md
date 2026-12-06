@@ -110,7 +110,7 @@ CI deploy vào đúng thư mục `~/Deploy_Project` (xem `.github/workflows/ci.y
 
 ```bash
 cd ~
-git clone https://github.com/TriPhan15/donutpay-monorepo.git Deploy_Project
+git clone https://github.com/TienPMT/Finance-AI-Application-DONUT.git Deploy_Project
 cd Deploy_Project
 cp .env.example .env
 chmod 600 .env
@@ -266,7 +266,7 @@ release tại máy) thì dùng chính keystore đó cho CI, đừng tạo khóa 
 
   Job `release-apk` build APK release (tên phiên bản lấy từ tag, `versionCode` = số lần chạy CI), ký bằng keystore,
   tạo GitHub Release và đính kèm `LedgerMind.apk`. Nút tải và mã QR ở `index.html` trỏ tới
-  `https://github.com/TriPhan15/donutpay-monorepo/releases/latest/download/LedgerMind.apk`, nên luôn là bản mới nhất.
+  `https://github.com/TienPMT/Finance-AI-Application-DONUT/releases/latest/download/LedgerMind.apk`, nên luôn là bản mới nhất.
   Repo phải để **public** thì link mới mở được khi chưa đăng nhập GitHub.
 
 ## 9. Kiểm tra sau deploy
@@ -343,7 +343,7 @@ Không bao giờ chạy `docker compose down -v` trên server: `-v` xóa volume 
 ## 14. Deploy không mở cổng 22: SSM Run Command + GitHub OIDC (AWS)
 
 Job `deploy` không SSH nữa. GitHub Actions xin OIDC token, đổi lấy quyền tạm của IAM role (chỉ repo
-`TriPhan15/donutpay-monorepo`, nhánh `main`), rồi gửi lệnh qua **SSM Run Command** tới SSM agent trên EC2 (agent tự gọi
+`TienPMT/Finance-AI-Application-DONUT`, nhánh `main`), rồi gửi lệnh qua **SSM Run Command** tới SSM agent trên EC2 (agent tự gọi
 ra AWS qua HTTPS, không cần cổng vào nào). Không có khóa SSH hay access key nào nằm trong GitHub. Không dùng
 self-hosted runner vì repo PUBLIC: PR từ fork có thể chạy code trên máy production.
 
@@ -367,13 +367,13 @@ Stop thì lệnh hết hạn sau 10 phút. Migration SQL vẫn **không** tự c
        "Action": "sts:AssumeRoleWithWebIdentity",
        "Condition": {"StringEquals": {
          "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-         "token.actions.githubusercontent.com:sub": "repo:TriPhan15/donutpay-monorepo:ref:refs/heads/main"
+         "token.actions.githubusercontent.com:sub": "repo:TienPMT/Finance-AI-Application-DONUT:ref:refs/heads/main"
        }}
      }]
    }
    ```
 
-   Nếu job `deploy` sau này có `environment:`, `sub` đổi thành `repo:TriPhan15/donutpay-monorepo:environment:<tên>`.
+   Nếu job `deploy` sau này có `environment:`, `sub` đổi thành `repo:TienPMT/Finance-AI-Application-DONUT:environment:<tên>`.
 3. Thêm inline policy `ssm-deploy-one-instance` cho role đó (thay `<REGION>`, `<ACCOUNT_ID>`, `<INSTANCE_ID>`):
 
    ```json
@@ -394,7 +394,7 @@ Stop thì lệnh hết hạn sau 10 phút. Migration SQL vẫn **không** tự c
    thấy máy *Online* (chậm thì `sudo snap restart amazon-ssm-agent`). Thử: Systems Manager → Run Command →
    `AWS-RunShellScript`, lệnh `whoami; docker compose version`.
 6. GitHub → Settings → Secrets and variables → Actions → **Variables**: `AWS_DEPLOY_ROLE_ARN` = ARN role bước 2,
-   `AWS_REGION` (vd. `ap-southeast-1`), `AWS_INSTANCE_ID` (vd. `i-0258cd0be41d37ec5`); `DEPLOY_USER` chỉ cần khi user
+   `AWS_REGION` (vd. `ap-southeast-1`), `AWS_INSTANCE_ID` (vd. `<EC2_INSTANCE_ID>`); `DEPLOY_USER` chỉ cần khi user
    trên máy khác `ubuntu`. Không cần secret nào.
 
 ### 14.2 Sau khi một lần deploy qua SSM xanh
@@ -408,18 +408,18 @@ Stop thì lệnh hết hạn sau 10 phút. Migration SQL vẫn **không** tự c
 
 - Thay SSM bằng **`az vm run-command`** (VM agent có sẵn trên Ubuntu image, cũng không cần cổng vào).
 - Entra ID → App registrations → New (vd. `ledgermind-gha-deploy`) → **Certificates & secrets → Federated credentials →
-  GitHub Actions**: org `TriPhan15`, repo `donutpay-monorepo`, entity *Branch* `main`. Cấp cho app đó role
-  **Virtual Machine Contributor** chỉ trên VM `ledgermind-server` (VM → Access control (IAM)). Nếu tài khoản sinh viên
+  GitHub Actions**: org `TienPMT`, repo `Finance-AI-Application-DONUT`, entity *Branch* `main`. Cấp cho app đó role
+  **Virtual Machine Contributor** chỉ trên VM `<AZURE_VM_NAME>` (VM → Access control (IAM)). Nếu tài khoản sinh viên
   không cho tạo App registration, dùng User-assigned managed identity + federated credential (cùng các trường).
 - GitHub Variables: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`. Job: `permissions: id-token: write`,
   `azure/login@v2` (client-id/tenant-id/subscription-id), rồi:
 
   ```bash
-  az vm run-command create -g ledgermind-rg --vm-name ledgermind-server --name deploy-$GITHUB_RUN_ID \
+  az vm run-command create -g <AZURE_RESOURCE_GROUP> --vm-name <AZURE_VM_NAME> --name deploy-$GITHUB_RUN_ID \
     --timeout-in-seconds 2400 --async-execution false \
     --script "set -eu; cd /home/azureuser/Deploy_Project; sudo -H -u azureuser git fetch origin main; \
   sudo -H -u azureuser git reset --hard $GITHUB_SHA; bash scripts/deploy/server-deploy.sh /home/azureuser/Deploy_Project"
-  az vm run-command show -g ledgermind-rg --vm-name ledgermind-server --name deploy-$GITHUB_RUN_ID --instance-view \
+  az vm run-command show -g <AZURE_RESOURCE_GROUP> --vm-name <AZURE_VM_NAME> --name deploy-$GITHUB_RUN_ID --instance-view \
     --query 'instanceView.{state:executionState,exit:exitCode,out:output,err:error}'
   ```
 
@@ -547,5 +547,5 @@ Toàn bộ hệ thống là mã nguồn trên GitHub + `docker compose`, nên ch
 2. Sao lại file `.env` của máy cũ về máy bạn (hoặc tạo lại theo mục 5). Không commit file này.
 3. Máy mới: làm mục 4–6. Có `backup.sql` thì trước khi bật core-api lần đầu, chạy `sudo docker compose up -d db`, rồi
    `sudo docker compose exec -T db psql -U <DB_USERNAME> finance_db < backup.sql`, sau đó mới `up -d --build --wait`.
-4. Sửa bản ghi A (`api` và bản ghi gốc) trên name.com sang IP mới, và sửa secret `AWS_HOST`, `AWS_USERNAME`,
-   `AWS_SSH_KEY` trên GitHub. App mobile không phải build lại vì vẫn gọi `https://api.ledgermind.dev`.
+4. Sửa bản ghi A (`api` và bản ghi gốc) trên nhà cung cấp DNS của bạn sang IP mới, và sửa secret `AWS_HOST`, `AWS_USERNAME`,
+   `AWS_SSH_KEY` trên GitHub. App mobile không phải build lại vì vẫn gọi `https://api.<your-domain>`.

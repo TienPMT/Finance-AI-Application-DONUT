@@ -56,9 +56,9 @@ cloudinary:
 
 app:
   google:
-    web-client-id: ${GOOGLE_WEB_CLIENT_ID:357487248201-up4rikcc0d65r2mbdihs81192obh2jvd.apps.googleusercontent.com}
+    web-client-id: ${GOOGLE_WEB_CLIENT_ID:}
   facebook:
-    app-id: ${FACEBOOK_APP_ID:1631447635348542}
+    app-id: ${FACEBOOK_APP_ID:}
 
 payment:
   secret: ${PAYMENT_SECRET:}

@@ -61,8 +61,8 @@ app, and AI service developed and deployed as separate components.
 ### Quick Start
 1. **Clone the repository:**
 ```bash
-   git clone https://github.com/TriPhan15/donutpay-monorepo.git
-   cd donutpay-monorepo
+   git clone https://github.com/TienPMT/Finance-AI-Application-DONUT.git
+   cd Finance-AI-Application-DONUT
 ```
 2. **Configure environment variables:**
    Create a `.env` file in the root directory with your Google OAuth 

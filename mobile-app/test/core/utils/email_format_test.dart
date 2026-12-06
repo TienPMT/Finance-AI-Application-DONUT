@@ -33,7 +33,7 @@ void main() {
 
   group('mask', () {
     test('keeps the first two characters of the name and the whole domain', () {
-      expect(EmailFormat.mask('patuann15@gmail.com'), 'pa***@gmail.com');
+      expect(EmailFormat.mask('user15@example.com'), 'us***@example.com');
       expect(EmailFormat.mask('abc@example.com'), 'ab***@example.com');
     });
 
